@@ -15,7 +15,10 @@ abstract class BaseActivity : AppCompatActivity() {
         private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        // La compilación de depuración permite capturas para poder probar; la de entrega nunca.
+        if (!com.privateexplorer.app.BuildConfig.DEBUG) {
+            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        }
         super.onCreate(savedInstanceState)
         if (requiresUnlock && needsVaultOnCreate && VaultManager.internal == null) {
             abortedOnCreate = true
@@ -25,8 +28,15 @@ abstract class BaseActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        // Mientras esté bloqueada, el contenido no se dibuja (evita un destello antes de la pantalla de contraseña).
+        if (requiresUnlock) window.decorView.alpha = if (VaultManager.uiLocked) 0f else 1f
         if (requiresUnlock && !abortedOnCreate && VaultManager.uiLocked) {
             startActivity(Intent(this, LockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION))
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (requiresUnlock && !VaultManager.uiLocked) window.decorView.alpha = 1f
     }
 }

@@ -80,8 +80,9 @@ class BrowserActivity : BaseActivity() {
         b.reload.setOnClickListener { web?.let { if (b.progress.visibility == View.VISIBLE) it.stopLoading() else it.reload() } }
         b.tabsButton.setOnClickListener { showTabs() }
         b.menu.setOnClickListener { showMenu() }
-        b.url.setOnEditorActionListener { _, id, _ ->
-            if (id == EditorInfo.IME_ACTION_GO) { go(b.url.text.toString()); true } else false
+        b.url.setOnEditorActionListener { _, id, ev ->
+            val enter = id == EditorInfo.IME_NULL && ev != null && ev.action == android.view.KeyEvent.ACTION_DOWN
+            if (id == EditorInfo.IME_ACTION_GO || enter) { go(b.url.text.toString()); true } else id == EditorInfo.IME_NULL
         }
         b.url.setOnFocusChangeListener { _, focused -> if (!focused) showUrl() }
 
@@ -214,13 +215,16 @@ class BrowserActivity : BaseActivity() {
         if (text.isEmpty()) return
         val url = when {
             Regex("^(https?|about|data|blob):", RegexOption.IGNORE_CASE).containsMatchIn(text) -> text
-            !text.contains(' ') && (text.contains('.') || text.startsWith("localhost")) -> "https://$text"
+            !text.contains(' ') && (text.contains('.') || text.startsWith("localhost")) -> "https://$text".also { httpsGuess = it }
             else -> searchUrl(text)
         }
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(b.url.windowToken, 0)
         b.url.clearFocus()
         web?.let { it.loadUrl(url); it.requestFocus() }
     }
+
+    /** Dirección escrita sin esquema que probamos con https; si el sitio no lo admite, se reintenta con http. */
+    private var httpsGuess: String? = null
 
     private fun searchUrl(q: String): String {
         val e = URLEncoder.encode(q, "UTF-8")
@@ -447,11 +451,20 @@ class BrowserActivity : BaseActivity() {
             return true
         }
 
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+            val guess = httpsGuess ?: return
+            if (request.isForMainFrame && request.url.toString().trimEnd('/') == guess.trimEnd('/')) {
+                httpsGuess = null
+                view.loadUrl("http://" + guess.removePrefix("https://"))
+            }
+        }
+
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (view === web) { showUrl(); updateNav() }
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            if (url != null && httpsGuess?.let { url.startsWith(it) } == true) httpsGuess = null
             if (view === web) { showUrl(); updateNav() }
         }
 

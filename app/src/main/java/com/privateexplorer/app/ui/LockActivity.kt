@@ -28,6 +28,7 @@ class LockActivity : BaseActivity() {
                 "No hay forma de recuperarla: si la olvidas, los archivos guardados se pierden."
             b.confirmLayout.visibility = View.VISIBLE
             b.button.text = "Crear"
+            b.password.imeOptions = EditorInfo.IME_ACTION_NEXT
         } else {
             b.title.text = "PrivateExplorer"
             b.message.text = "Introduce tu contraseña"
@@ -35,7 +36,11 @@ class LockActivity : BaseActivity() {
         }
         b.button.setOnClickListener { submit() }
         val last = if (setup) b.confirm else b.password
-        last.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_DONE) { submit(); true } else false }
+        // Acepta tanto el botón "hecho" del teclado en pantalla como Intro de un teclado físico.
+        last.setOnEditorActionListener { _, id, ev ->
+            val enter = id == EditorInfo.IME_NULL && ev != null && ev.action == android.view.KeyEvent.ACTION_DOWN
+            if (id == EditorInfo.IME_ACTION_DONE || enter) { submit(); true } else id == EditorInfo.IME_NULL
+        }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { moveTaskToBack(true) }
         })

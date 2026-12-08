@@ -95,7 +95,13 @@ object VaultManager {
 
     // ---- Crear / desbloquear ----
     private fun readHeader(storage: VaultStorage): ByteArray? =
-        if (storage.exists(VaultHeader.FILE_NAME)) storage.openInput(VaultHeader.FILE_NAME).use { it.readBytes() } else null
+        if (storage.exists(VaultHeader.FILE_NAME)) storage.openInput(VaultHeader.FILE_NAME).use { it.readBytes() }.takeIf { it.isNotEmpty() } else null
+
+    /** Deriva primero y escribe después, para no dejar una cabecera vacía si algo se interrumpe. */
+    private fun writeHeader(storage: VaultStorage, password: CharArray, key: ByteArray) {
+        val bytes = VaultHeader.create(password, key)
+        storage.openOutput(VaultHeader.FILE_NAME).use { it.write(bytes) }
+    }
 
     private fun writeInternalHeader(header: ByteArray) {
         internalDir.mkdirs()
@@ -150,7 +156,7 @@ object VaultManager {
         try {
             val header = readHeader(storage)
             val key = if (header == null) {
-                VaultHeader.newMasterKey().also { k -> storage.openOutput(VaultHeader.FILE_NAME).use { it.write(VaultHeader.create(password, k)) } }
+                VaultHeader.newMasterKey().also { k -> writeHeader(storage, password, k) }
             } else {
                 VaultHeader.open(header, password)
             }
@@ -194,7 +200,7 @@ object VaultManager {
             }
         }
         // (Re)escribe la cabecera con la contraseña actual para que abra sola en adelante.
-        storage.openOutput(VaultHeader.FILE_NAME).use { it.write(VaultHeader.create(password, key)) }
+        writeHeader(storage, password, key)
         val old = sdUri
         sdUri = uri
         if (old != null && old != uri) runCatching { app.contentResolver.releasePersistableUriPermission(old, flags) }
@@ -231,7 +237,7 @@ object VaultManager {
             } else {
                 // Primero la SD: si falla, no se ha cambiado nada.
                 val sdKey = VaultHeader.open(readHeader(v.storage) ?: throw IOException("Falta la cabecera de la tarjeta"), old)
-                v.storage.openOutput(VaultHeader.FILE_NAME).use { it.write(VaultHeader.create(new, sdKey)) }
+                writeHeader(v.storage, new, sdKey)
             }
         }
         writeInternalHeader(VaultHeader.create(new, key))

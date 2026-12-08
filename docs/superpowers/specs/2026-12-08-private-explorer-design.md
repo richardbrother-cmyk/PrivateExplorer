@@ -108,12 +108,12 @@ Material, Tink, Media3 (ExoPlayer), OkHttp.
 - Interna: almacenamiento privado de la app. SD: carpeta elegida por
   SAF (permiso persistente). Una interfaz común `VaultStorage` con dos
   implementaciones (File / DocumentFile).
-- Cada archivo se guarda con nombre aleatorio (`<uuid>.pxe`). Contenido:
-  flujo Tink cuyo primer tramo es un pequeño bloque de metadatos (nombre
-  original, tipo MIME, tamaño, fecha, URL de origen) seguido de los
-  datos. No hay base de datos: la lista se reconstruye leyendo las
-  cabeceras, de modo que la carpeta es portable.
-- Miniaturas: cifradas igual, en caché privada interna.
+- Cada archivo son dos ficheros con nombre aleatorio: `<id>.pxe` (contenido,
+  flujo Tink) y `<id>.pxm` (metadatos cifrados: nombre original, tipo MIME,
+  tamaño, fecha, URL de origen). Así renombrar no obliga a recifrar un video.
+  No hay base de datos: la lista se reconstruye leyendo los `.pxm`, de modo
+  que la carpeta es portable.
+- Miniaturas: solo en memoria, nunca en disco.
 - La SD puede no estar: se muestra la bóveda interna y un aviso.
 
 ### Navegador
