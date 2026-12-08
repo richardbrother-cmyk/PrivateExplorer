@@ -1,0 +1,275 @@
+package com.privateexplorer.app.vaultui
+
+import android.app.ProgressDialog
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.text.format.DateFormat
+import android.view.View
+import android.view.ViewGroup
+import android.widget.PopupMenu
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.privateexplorer.app.R
+import com.privateexplorer.app.databinding.ActivityVaultBinding
+import com.privateexplorer.app.databinding.ItemFileBinding
+import com.privateexplorer.app.ui.BaseActivity
+import com.privateexplorer.app.ui.confirm
+import com.privateexplorer.app.ui.io
+import com.privateexplorer.app.ui.textDialog
+import com.privateexplorer.app.ui.toast
+import com.privateexplorer.app.util.FileNames
+import com.privateexplorer.app.vault.Location
+import com.privateexplorer.app.vault.SdState
+import com.privateexplorer.app.vault.VaultEntry
+import com.privateexplorer.app.vault.VaultManager
+import com.privateexplorer.app.viewer.ImageViewerActivity
+import com.privateexplorer.app.viewer.MediaViewerActivity
+import com.privateexplorer.app.viewer.PdfViewerActivity
+import java.io.IOException
+import java.util.Date
+
+@Suppress("DEPRECATION")
+class VaultActivity : BaseActivity() {
+    private lateinit var b: ActivityVaultBinding
+    private val adapter = Adapter()
+    private var all: List<VaultEntry> = emptyList()
+    private var filter: Location? = null
+    private var query = ""
+    private var sort = 0 // 0 fecha, 1 nombre, 2 tamaño
+    private var exporting: VaultEntry? = null
+
+    private val importPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) importFiles(uris)
+    }
+    private val exportPicker = registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+        val e = exporting
+        exporting = null
+        if (uri != null && e != null) export(e, uri)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (abortedOnCreate) return
+        b = ActivityVaultBinding.inflate(layoutInflater)
+        setContentView(b.root)
+        b.toolbar.setNavigationOnClickListener { finish() }
+        b.toolbar.menu.apply {
+            add("Importar archivos").setOnMenuItemClickListener { VaultManager.expectPicker(); importPicker.launch(arrayOf("*/*")); true }
+            add("Ordenar").setOnMenuItemClickListener {
+                MaterialAlertDialogBuilder(this@VaultActivity).setTitle("Ordenar por")
+                    .setSingleChoiceItems(arrayOf("Más recientes", "Nombre", "Tamaño"), sort) { d, i -> sort = i; d.dismiss(); show() }.show()
+                true
+            }
+        }
+        val span = (resources.displayMetrics.widthPixels / resources.displayMetrics.density / 150).toInt().coerceAtLeast(2)
+        b.list.layoutManager = GridLayoutManager(this, span)
+        b.list.adapter = adapter
+        b.chips.setOnCheckedStateChangeListener { _, ids ->
+            filter = when (ids.firstOrNull()) { R.id.chipInternal -> Location.INTERNAL; R.id.chipSd -> Location.SD; else -> null }
+            show()
+        }
+        b.search.setOnQueryTextListener(object : androidx.appcompat.widget.SearchView.OnQueryTextListener {
+            override fun onQueryTextSubmit(q: String?) = true
+            override fun onQueryTextChange(q: String?): Boolean { query = q.orEmpty(); show(); return true }
+        })
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!abortedOnCreate && VaultManager.isReady) reload()
+    }
+
+    private fun reload() {
+        io({
+            VaultManager.refreshSd()
+            val list = ArrayList<VaultEntry>()
+            VaultManager.vault(Location.INTERNAL)?.let { list += it.entries() }
+            VaultManager.vault(Location.SD)?.let { v -> runCatching { list += v.entries() } }
+            list
+        }) { list ->
+            all = list
+            b.notice.visibility = View.VISIBLE
+            when (VaultManager.sdState) {
+                SdState.UNAVAILABLE -> b.notice.text = "La tarjeta SD no está disponible. Solo se muestran los archivos de la memoria interna."
+                SdState.NEEDS_PASSWORD -> b.notice.text = "La bóveda de la tarjeta SD usa otra contraseña. Vuelve a elegir la carpeta en Ajustes para abrirla."
+                else -> b.notice.visibility = View.GONE
+            }
+            b.chips.visibility = if (VaultManager.sdState == SdState.NOT_CONFIGURED) View.GONE else View.VISIBLE
+            show()
+        }
+    }
+
+    private fun show() {
+        var list = all.filter { (filter == null || it.location == filter) && it.name.contains(query, ignoreCase = true) }
+        list = when (sort) {
+            1 -> list.sortedBy { it.name.lowercase() }
+            2 -> list.sortedByDescending { it.size }
+            else -> list.sortedByDescending { it.date }
+        }
+        adapter.items = list
+        adapter.notifyDataSetChanged()
+        b.empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+        b.empty.text = if (all.isEmpty()) "La bóveda está vacía.\nLo que descargues desde el navegador aparecerá aquí." else "Ningún archivo coincide."
+        b.toolbar.subtitle = "${list.size} archivos · ${FileNames.humanSize(list.sumOf { it.size.coerceAtLeast(0) })}"
+    }
+
+    private fun open(e: VaultEntry) {
+        val cls = when {
+            e.isImage -> ImageViewerActivity::class.java
+            e.isVideo || e.isAudio -> MediaViewerActivity::class.java
+            e.isPdf -> PdfViewerActivity::class.java
+            else -> null
+        }
+        if (cls == null) {
+            confirm(e.name, "Este tipo de archivo no se puede ver dentro de la app. Puedes exportarlo (descifrado) para abrirlo con otra aplicación.", "Exportar") { askExport(e) }
+            return
+        }
+        startActivity(Intent(this, cls).putExtra("loc", e.location.name).putExtra("id", e.id))
+    }
+
+    private fun actions(e: VaultEntry, anchor: View) {
+        val other = if (e.location == Location.INTERNAL) Location.SD else Location.INTERNAL
+        val m = PopupMenu(this, anchor)
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        items += "Abrir" to { open(e) }
+        items += "Renombrar" to { rename(e) }
+        if (VaultManager.vault(other) != null)
+            items += (if (other == Location.SD) "Mover a la tarjeta SD" else "Mover a la memoria interna") to { move(e, other) }
+        items += "Exportar (descifrar)" to { askExport(e) }
+        items += "Detalles" to { details(e) }
+        items += "Eliminar" to {
+            confirm("Eliminar", "¿Eliminar «${e.name}» definitivamente?", "Eliminar") {
+                io({ VaultManager.vault(e.location)?.delete(e) ?: throw IOException("Bóveda no disponible") }) { Thumbnails.forget(e); reload() }
+            }
+        }
+        items.forEachIndexed { i, p -> m.menu.add(0, i, i, p.first) }
+        m.setOnMenuItemClickListener { items[it.itemId].second(); true }
+        m.show()
+    }
+
+    private fun rename(e: VaultEntry) {
+        textDialog("Renombrar", initial = e.name) { name ->
+            if (name.isBlank()) return@textDialog
+            io({ VaultManager.vault(e.location)?.rename(e, name) ?: throw IOException("Bóveda no disponible") }) { reload() }
+        }
+    }
+
+    private fun details(e: VaultEntry) {
+        val where = if (e.location == Location.SD) "Tarjeta SD" else "Memoria interna"
+        val date = if (e.date > 0) DateFormat.getMediumDateFormat(this).format(Date(e.date)) + " " + DateFormat.getTimeFormat(this).format(Date(e.date)) else "?"
+        MaterialAlertDialogBuilder(this).setTitle(e.name)
+            .setMessage("Tipo: ${e.mime}\nTamaño: ${FileNames.humanSize(e.size)}\nFecha: $date\nUbicación: $where" +
+                (e.sourceUrl?.let { "\nOrigen: $it" } ?: ""))
+            .setPositiveButton("Cerrar", null).show()
+    }
+
+    private fun progress(title: String): ProgressDialog = ProgressDialog(this).apply {
+        setMessage(title); setCancelable(false); show()
+    }
+
+    private fun move(e: VaultEntry, to: Location) {
+        val dlg = progress("Moviendo…")
+        io({
+            val src = VaultManager.vault(e.location) ?: throw IOException("Bóveda de origen no disponible")
+            val dst = VaultManager.vault(to) ?: throw IOException("Bóveda de destino no disponible")
+            val free = dst.storage.freeSpace()
+            if (free in 0 until e.size) throw IOException("No hay espacio suficiente en el destino")
+            dst.copyFrom(src, e)
+            // Solo se borra el original cuando la copia ya está completa.
+            src.delete(e)
+        }, onError = { ex -> dlg.dismiss(); toast("No se pudo mover: ${ex.message}"); reload() }) {
+            dlg.dismiss(); Thumbnails.forget(e); reload()
+        }
+    }
+
+    private fun askExport(e: VaultEntry) {
+        confirm("Exportar", "El archivo se guardará SIN cifrar donde elijas y cualquiera con acceso a la tablet podrá verlo. La copia de la bóveda se conserva.", "Elegir destino") {
+            exporting = e
+            VaultManager.expectPicker()
+            exportPicker.launch(e.name)
+        }
+    }
+
+    private fun export(e: VaultEntry, uri: Uri) {
+        val dlg = progress("Exportando…")
+        io({
+            val v = VaultManager.vault(e.location) ?: throw IOException("Bóveda no disponible")
+            try {
+                (contentResolver.openOutputStream(uri) ?: throw IOException("No se pudo escribir en el destino")).use { out ->
+                    v.open(e).use { it.copyTo(out, 128 * 1024) }
+                }
+            } catch (ex: Exception) {
+                runCatching { android.provider.DocumentsContract.deleteDocument(contentResolver, uri) }
+                throw ex
+            }
+        }, onError = { ex -> dlg.dismiss(); toast("No se pudo exportar: ${ex.message}") }) {
+            dlg.dismiss(); toast("Archivo exportado")
+        }
+    }
+
+    private fun importFiles(uris: List<Uri>) {
+        val dlg = progress("Importando y cifrando…")
+        io({
+            val v = VaultManager.downloadTarget()
+            var ok = 0
+            var lastError: Exception? = null
+            for (uri in uris) {
+                var name: String? = null
+                runCatching {
+                    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) name = c.getString(0)
+                    }
+                }
+                val p = v.newFile(name ?: "importado", contentResolver.getType(uri), null)
+                try {
+                    (contentResolver.openInputStream(uri) ?: throw IOException("No se pudo leer el archivo")).use { it.copyTo(p.stream, 128 * 1024) }
+                    p.commit()
+                    ok++
+                } catch (ex: Exception) {
+                    p.abort()
+                    lastError = ex
+                }
+            }
+            Triple(ok, uris.size, lastError)
+        }, onError = { ex -> dlg.dismiss(); toast("No se pudo importar: ${ex.message}"); reload() }) { (ok, total, err) ->
+            dlg.dismiss()
+            toast(if (ok == total) "$ok archivo(s) importado(s). Los originales siguen donde estaban, sin cifrar."
+            else "Importados $ok de $total. Error: ${err?.message}")
+            reload()
+        }
+    }
+
+    private inner class Adapter : RecyclerView.Adapter<Holder>() {
+        var items: List<VaultEntry> = emptyList()
+        override fun getItemCount() = items.size
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = Holder(ItemFileBinding.inflate(layoutInflater, parent, false))
+        override fun onBindViewHolder(h: Holder, position: Int) {
+            val e = items[position]
+            h.entry = e
+            h.b.name.text = e.name
+            h.b.info.text = FileNames.humanSize(e.size) + if (e.location == Location.SD) " · SD" else ""
+            h.b.play.visibility = if (e.isVideo) View.VISIBLE else View.GONE
+            val cached = Thumbnails.cached(e)
+            if (cached != null) {
+                h.b.thumb.setImageBitmap(cached); h.b.thumb.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            } else {
+                h.b.thumb.scaleType = android.widget.ImageView.ScaleType.CENTER
+                h.b.thumb.setImageResource(if (e.isImage || e.isVideo || e.isAudio || e.isPdf) R.drawable.ic_file else R.drawable.ic_file)
+                VaultManager.vault(e.location)?.let { v ->
+                    Thumbnails.load(v, e) { bmp ->
+                        if (h.entry?.id == e.id) { h.b.thumb.setImageBitmap(bmp); h.b.thumb.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP }
+                    }
+                }
+            }
+            h.b.root.setOnClickListener { open(e) }
+            h.b.root.setOnLongClickListener { actions(e, it); true }
+            h.b.more.setOnClickListener { actions(e, it) }
+        }
+    }
+
+    private class Holder(val b: ItemFileBinding) : RecyclerView.ViewHolder(b.root) { var entry: VaultEntry? = null }
+}

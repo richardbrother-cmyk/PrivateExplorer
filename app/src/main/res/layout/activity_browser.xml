@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="match_parent" android:layout_height="match_parent">
+<LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="56dp" android:gravity="center_vertical" android:paddingStart="4dp" android:paddingEnd="4dp" android:background="?attr/colorSurface">
+        <ImageButton android:id="@+id/back" style="?attr/actionButtonStyle" android:layout_width="44dp" android:layout_height="48dp" android:background="?attr/selectableItemBackgroundBorderless" android:src="@drawable/ic_back" android:contentDescription="Atrás" />
+        <ImageButton android:id="@+id/forward" style="?attr/actionButtonStyle" android:layout_width="44dp" android:layout_height="48dp" android:background="?attr/selectableItemBackgroundBorderless" android:src="@drawable/ic_forward" android:contentDescription="Adelante" />
+        <EditText android:id="@+id/url" android:layout_width="0dp" android:layout_weight="1" android:layout_height="40dp" android:layout_marginStart="4dp" android:layout_marginEnd="4dp" android:background="@drawable/url_bg" android:paddingStart="16dp" android:paddingEnd="16dp" android:hint="Buscar o escribir una dirección" android:inputType="textUri" android:imeOptions="actionGo|flagNoExtractUi" android:maxLines="1" android:selectAllOnFocus="true" android:textSize="16sp" android:importantForAutofill="no" />
+        <ImageButton android:id="@+id/reload" style="?attr/actionButtonStyle" android:layout_width="44dp" android:layout_height="48dp" android:background="?attr/selectableItemBackgroundBorderless" android:src="@drawable/ic_refresh" android:contentDescription="Recargar o detener" />
+        <FrameLayout android:layout_width="44dp" android:layout_height="48dp">
+            <TextView android:id="@+id/tabsButton" android:layout_width="26dp" android:layout_height="26dp" android:layout_gravity="center" android:background="@drawable/tab_count_bg" android:gravity="center" android:textSize="13sp" android:textStyle="bold" android:textColor="?attr/colorControlNormal" android:contentDescription="Pestañas" android:text="1" />
+        </FrameLayout>
+        <ImageButton android:id="@+id/menu" style="?attr/actionButtonStyle" android:layout_width="44dp" android:layout_height="48dp" android:background="?attr/selectableItemBackgroundBorderless" android:src="@drawable/ic_more" android:contentDescription="Menú" />
+    </LinearLayout>
+    <ProgressBar android:id="@+id/progress" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="3dp" android:max="100" android:visibility="gone" />
+    <FrameLayout android:id="@+id/webContainer" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+</LinearLayout>
+<FrameLayout android:id="@+id/fullscreen" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@android:color/black" android:visibility="gone" />
+</FrameLayout>

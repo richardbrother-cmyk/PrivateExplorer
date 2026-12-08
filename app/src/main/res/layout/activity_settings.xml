@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+    <com.google.android.material.appbar.MaterialToolbar android:id="@+id/toolbar" android:layout_width="match_parent" android:layout_height="?attr/actionBarSize" app:navigationIcon="@drawable/ic_back" app:title="Ajustes" />
+    <ScrollView android:layout_width="match_parent" android:layout_height="match_parent">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Guardar descargas en" android:textAppearance="?attr/textAppearanceTitleMedium" android:textColor="?attr/colorPrimary" />
+        <RadioGroup android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp">
+            <RadioButton android:id="@+id/toInternal" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Memoria interna" />
+            <RadioButton android:id="@+id/toSd" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Tarjeta SD / carpeta elegida" />
+        </RadioGroup>
+        <TextView android:id="@+id/sdStatus" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginStart="32dp" android:textAppearance="?attr/textAppearanceBodySmall" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginStart="28dp" android:layout_marginTop="4dp">
+            <Button android:id="@+id/chooseFolder" style="@style/Widget.Material3.Button.TonalButton" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Elegir carpeta" />
+            <Button android:id="@+id/forgetFolder" style="@style/Widget.Material3.Button.TextButton" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:text="Dejar de usar" />
+        </LinearLayout>
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="28dp" android:text="Navegación" android:textAppearance="?attr/textAppearanceTitleMedium" android:textColor="?attr/colorPrimary" />
+        <Button android:id="@+id/search" style="@style/Widget.Material3.Button.TextButton" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+        <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/clearOnLock" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Borrar cookies y caché al bloquear" />
+        <Button android:id="@+id/clearNow" style="@style/Widget.Material3.Button.TextButton" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Borrar datos de navegación ahora" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="28dp" android:text="Seguridad" android:textAppearance="?attr/textAppearanceTitleMedium" android:textColor="?attr/colorPrimary" />
+        <Button android:id="@+id/changePassword" style="@style/Widget.Material3.Button.TonalButton" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:text="Cambiar contraseña" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="No existe recuperación de contraseña. Si la olvidas, los archivos de la bóveda no se pueden abrir." android:textAppearance="?attr/textAppearanceBodySmall" />
+    </LinearLayout>
+    </ScrollView>
+</LinearLayout>
