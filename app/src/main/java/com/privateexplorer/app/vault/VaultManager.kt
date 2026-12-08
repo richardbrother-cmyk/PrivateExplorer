@@ -21,7 +21,7 @@ enum class SdState { NOT_CONFIGURED, OK, UNAVAILABLE, NEEDS_PASSWORD }
 /** Sesión de la app: qué bóvedas están abiertas y si la interfaz está bloqueada. */
 object VaultManager {
     const val MIN_PASSWORD = 6
-    private const val PICKER_GRACE_MS = 3 * 60 * 1000L
+    private const val PICKER_GRACE_MS = 10 * 60 * 1000L
 
     lateinit var app: Context
         private set
@@ -260,9 +260,13 @@ object VaultManager {
         backgroundedAt = 0
     }
 
+    /** Pantallas visibles que deben tapar su contenido en cuanto la app se bloquea. */
+    val lockListeners = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
+
     fun lockNow() {
         if (uiLocked) return
         uiLocked = true
+        lockListeners.forEach { it() }
         if (clearOnLock) clearBrowsingData()
         wipeIfIdle()
     }

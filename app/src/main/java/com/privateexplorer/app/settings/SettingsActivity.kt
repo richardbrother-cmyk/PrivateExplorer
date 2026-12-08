@@ -26,7 +26,7 @@ class SettingsActivity : BaseActivity() {
     private val engines = listOf("duckduckgo" to "DuckDuckGo", "google" to "Google", "bing" to "Bing")
 
     private val folderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) onFolderPicked(uri)
+        if (uri != null) whenUnlocked { onFolderPicked(uri) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

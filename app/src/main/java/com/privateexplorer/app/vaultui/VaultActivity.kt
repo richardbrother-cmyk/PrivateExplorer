@@ -43,12 +43,19 @@ class VaultActivity : BaseActivity() {
     private var exporting: VaultEntry? = null
 
     private val importPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) importFiles(uris)
+        if (uris.isNotEmpty()) whenUnlocked { importFiles(uris, fromGallery = false) }
+    }
+    private val galleryPicker = registerForActivityResult(object : ActivityResultContracts.OpenMultipleDocuments() {
+        override fun createIntent(context: android.content.Context, input: Array<String>): Intent =
+            super.createIntent(context, input).putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                android.provider.DocumentsContract.buildRootUri("com.android.providers.media.documents", "videos_root"))
+    }) { uris ->
+        if (uris.isNotEmpty()) whenUnlocked { importFiles(uris, fromGallery = true) }
     }
     private val exportPicker = registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
         val e = exporting
         exporting = null
-        if (uri != null && e != null) export(e, uri)
+        if (uri != null && e != null) whenUnlocked { export(e, uri) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,7 +65,11 @@ class VaultActivity : BaseActivity() {
         setContentView(b.root)
         b.toolbar.setNavigationOnClickListener { finish() }
         b.toolbar.menu.apply {
-            add("Importar archivos").setOnMenuItemClickListener { VaultManager.expectPicker(); importPicker.launch(arrayOf("*/*")); true }
+            add("Importar de la galería").apply {
+                setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS or android.view.MenuItem.SHOW_AS_ACTION_WITH_TEXT)
+                setOnMenuItemClickListener { VaultManager.expectPicker(); galleryPicker.launch(arrayOf("image/*", "video/*")); true }
+            }
+            add("Importar otros archivos").setOnMenuItemClickListener { VaultManager.expectPicker(); importPicker.launch(arrayOf("*/*")); true }
             add("Ordenar").setOnMenuItemClickListener {
                 MaterialAlertDialogBuilder(this@VaultActivity).setTitle("Ordenar por")
                     .setSingleChoiceItems(arrayOf("Más recientes", "Nombre", "Tamaño"), sort) { d, i -> sort = i; d.dismiss(); show() }.show()
@@ -211,11 +222,11 @@ class VaultActivity : BaseActivity() {
         }
     }
 
-    private fun importFiles(uris: List<Uri>) {
+    private fun importFiles(uris: List<Uri>, fromGallery: Boolean) {
         val dlg = progress("Importando y cifrando…")
         io({
             val v = VaultManager.downloadTarget()
-            var ok = 0
+            val imported = ArrayList<Uri>()
             var lastError: Exception? = null
             for (uri in uris) {
                 var name: String? = null
@@ -228,18 +239,38 @@ class VaultActivity : BaseActivity() {
                 try {
                     (contentResolver.openInputStream(uri) ?: throw IOException("No se pudo leer el archivo")).use { it.copyTo(p.stream, 128 * 1024) }
                     p.commit()
-                    ok++
+                    imported += uri
                 } catch (ex: Exception) {
                     p.abort()
                     lastError = ex
                 }
             }
-            Triple(ok, uris.size, lastError)
-        }, onError = { ex -> dlg.dismiss(); toast("No se pudo importar: ${ex.message}"); reload() }) { (ok, total, err) ->
+            Triple(imported, v.location, lastError)
+        }, onError = { ex -> dlg.dismiss(); toast("No se pudo importar: ${ex.message}"); reload() }) { (imported, where, err) ->
             dlg.dismiss()
-            toast(if (ok == total) "$ok archivo(s) importado(s). Los originales siguen donde estaban, sin cifrar."
-            else "Importados $ok de $total. Error: ${err?.message}")
             reload()
+            val place = if (where == Location.SD) "la tarjeta SD" else "la memoria interna"
+            if (imported.size < uris.size) toast("Importados ${imported.size} de ${uris.size}. Error: ${err?.message}")
+            if (imported.isEmpty()) return@io
+            val what = if (fromGallery) "de la galería" else "originales"
+            MaterialAlertDialogBuilder(this)
+                .setTitle("${imported.size} archivo(s) cifrado(s) en $place")
+                .setMessage("Los originales siguen sin cifrar y a la vista de cualquiera. ¿Eliminarlos $what? Solo quedará la copia de la bóveda.")
+                .setPositiveButton("Eliminar originales") { _, _ -> deleteOriginals(imported) }
+                .setNegativeButton("Conservar", null)
+                .show()
+        }
+    }
+
+    /** Borra los originales ya importados. Solo se llama con archivos cuya copia cifrada está completa. */
+    private fun deleteOriginals(uris: List<Uri>) {
+        io({
+            uris.count { uri ->
+                runCatching { android.provider.DocumentsContract.deleteDocument(contentResolver, uri) }.getOrDefault(false)
+            }
+        }) { deleted ->
+            toast(if (deleted == uris.size) "Originales eliminados"
+            else "Se eliminaron $deleted de ${uris.size}. El resto no se pudo borrar desde la app: elimínalos a mano en la galería.")
         }
     }
 

@@ -26,17 +26,49 @@ abstract class BaseActivity : AppCompatActivity() {
         }
     }
 
+    private val pendingWhenUnlocked = ArrayList<() -> Unit>()
+    private val lockListener: () -> Unit = { runOnUiThread { showLockIfNeeded() } }
+
     override fun onStart() {
         super.onStart()
+        if (requiresUnlock) VaultManager.lockListeners.add(lockListener)
+        showLockIfNeeded()
+    }
+
+    override fun onStop() {
+        VaultManager.lockListeners.remove(lockListener)
+        super.onStop()
+    }
+
+    private fun showLockIfNeeded() {
+        if (!requiresUnlock) return
         // Mientras esté bloqueada, el contenido no se dibuja (evita un destello antes de la pantalla de contraseña).
-        if (requiresUnlock) window.decorView.alpha = if (VaultManager.uiLocked) 0f else 1f
-        if (requiresUnlock && !abortedOnCreate && VaultManager.uiLocked) {
+        window.decorView.alpha = if (VaultManager.uiLocked) 0f else 1f
+        if (!abortedOnCreate && VaultManager.uiLocked) {
             startActivity(Intent(this, LockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+        }
+    }
+
+    /**
+     * Ejecuta [action] ahora si la app está desbloqueada; si no, cuando el usuario vuelva a
+     * introducir la contraseña. Para resultados de selectores del sistema, que pueden llegar
+     * justo cuando la app se acaba de bloquear.
+     */
+    protected fun whenUnlocked(action: () -> Unit) {
+        // Se pospone un instante: el bloqueo por tiempo puede dispararse justo después del resultado.
+        window.decorView.post {
+            if (isFinishing || isDestroyed) return@post
+            if (VaultManager.isReady) action() else pendingWhenUnlocked.add(action)
         }
     }
 
     override fun onResume() {
         super.onResume()
         if (requiresUnlock && !VaultManager.uiLocked) window.decorView.alpha = 1f
+        if (VaultManager.isReady && pendingWhenUnlocked.isNotEmpty()) {
+            val run = ArrayList(pendingWhenUnlocked)
+            pendingWhenUnlocked.clear()
+            run.forEach { it() }
+        }
     }
 }
