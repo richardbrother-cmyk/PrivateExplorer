@@ -141,6 +141,7 @@ class BrowserActivity : BaseActivity() {
         w.setDownloadListener { url, userAgent, contentDisposition, mime, _ ->
             onDownloadRequested(url, contentDisposition, mime, userAgent, w.url)
         }
+        w.setOnTouchListener { _, ev -> lastTouchX = ev.x; lastTouchY = ev.y; false }
         w.setOnLongClickListener { onLongPress(w) }
         return w
     }
@@ -280,9 +281,79 @@ class BrowserActivity : BaseActivity() {
     }
 
     // ---- Descargas ----
+    private var lastTouchX = 0f
+    private var lastTouchY = 0f
+
+    /** Script común: describe un elemento de video/audio (dirección, tamaño, duración). */
+    private val mediaInfoJs = """
+        function pxInfo(el){var u=el.currentSrc||el.src||'';
+        if(!u){var s=el.querySelectorAll('source');for(var j=0;j<s.length;j++){if(s[j].src){u=s[j].src;break}}}
+        var r=el.getBoundingClientRect();
+        return {u:u,w:el.videoWidth||0,h:el.videoHeight||0,d:isFinite(el.duration)?el.duration:0,
+        a:Math.max(0,r.width)*Math.max(0,r.height),p:!el.paused,v:el.tagName=='VIDEO'}}
+    """.trimIndent()
+
+    private class MediaInfo(val url: String, val width: Int, val height: Int, val duration: Double, val area: Double, val playing: Boolean, val video: Boolean) {
+        val direct get() = url.startsWith("http") && !url.substringBefore('?').endsWith(".m3u8", true) && !url.substringBefore('?').endsWith(".mpd", true)
+        fun label(): String {
+            val parts = ArrayList<String>()
+            if (duration > 0) { val t = duration.toInt(); parts += if (t >= 3600) "%d:%02d:%02d".format(t / 3600, t / 60 % 60, t % 60) else "%d:%02d".format(t / 60, t % 60) }
+            if (width > 0 && height > 0) parts += "${width}×${height}"
+            if (playing) parts += "reproduciendo"
+            val name = if (url.startsWith("http")) FileNames.guess(url, null, null) else if (video) "video" else "audio"
+            return if (parts.isEmpty()) name else "$name  (${parts.joinToString(" · ")})"
+        }
+    }
+
+    private fun parseMedia(result: String?): List<MediaInfo> = runCatching {
+        val arr = JSONArray(org.json.JSONTokener(result).nextValue() as String)
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            MediaInfo(o.optString("u"), o.optInt("w"), o.optInt("h"), o.optDouble("d", 0.0), o.optDouble("a", 0.0), o.optBoolean("p"), o.optBoolean("v", true))
+        }
+    }.getOrDefault(emptyList())
+
+    /** Pulsación larga sobre un video: busca el elemento que hay bajo el dedo (aunque lo tape el reproductor). */
+    private fun longPressMedia(w: WebView) {
+        if (w.width == 0) return
+        val fx = lastTouchX / w.width
+        val fy = lastTouchY / w.height
+        val js = """
+            (function(){$mediaInfoJs
+            var vv=window.visualViewport,x,y;
+            if(vv){x=vv.offsetLeft+$fx*vv.width;y=vv.offsetTop+$fy*vv.height}else{x=$fx*window.innerWidth;y=$fy*window.innerHeight}
+            var els=document.elementsFromPoint?document.elementsFromPoint(x,y):[document.elementFromPoint(x,y)];
+            var found=null,frame=false;
+            for(var i=0;i<els.length&&!found;i++){var e=els[i];if(!e)continue;
+              if(e.tagName=='VIDEO')found=e;else if(e.tagName=='IFRAME')frame=true}
+            if(!found){var all=document.querySelectorAll('video');
+              for(var k=0;k<all.length;k++){var r=all[k].getBoundingClientRect();
+                if(x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom){found=all[k];break}}}
+            if(found)return JSON.stringify([pxInfo(found)]);
+            return JSON.stringify(frame?'frame':'none')})()
+        """.trimIndent()
+        w.evaluateJavascript(js) { result ->
+            if (isFinishing || isDestroyed) return@evaluateJavascript
+            val m = parseMedia(result).firstOrNull()
+            when {
+                m == null -> if (result?.contains("frame") == true) toast("Este video está incrustado desde otro sitio. Prueba a abrirlo en pantalla completa o usa el menú «Descargar video de esta página».")
+                !m.direct -> toast("Este video se emite en streaming y no se puede descargar")
+                else -> MaterialAlertDialogBuilder(this).setTitle(m.label())
+                    .setItems(arrayOf("Descargar este video a la bóveda", "Abrir video en pestaña nueva", "Copiar enlace del video")) { _, i ->
+                        when (i) {
+                            0 -> onDownloadRequested(m.url, null, null, w.settings.userAgentString, w.url)
+                            1 -> newTab(m.url)
+                            else -> copy(m.url)
+                        }
+                    }.show()
+            }
+        }
+    }
+
     private fun onLongPress(w: WebView): Boolean {
         val hit = w.hitTestResult
-        val extra = hit.extra ?: return false
+        val extra = hit.extra
+        if (extra == null || hit.type == WebView.HitTestResult.UNKNOWN_TYPE) { longPressMedia(w); return false }
         val options = ArrayList<Pair<String, () -> Unit>>()
         when (hit.type) {
             WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
@@ -311,7 +382,7 @@ class BrowserActivity : BaseActivity() {
                 }
                 options += "Opciones del enlace…" to { w.requestFocusNodeHref(handler.obtainMessage()) }
             }
-            else -> return false
+            else -> { longPressMedia(w); return false }
         }
         MaterialAlertDialogBuilder(this).setTitle(extra.take(120))
             .setItems(options.map { it.first }.toTypedArray()) { _, i -> options[i].second() }.show()
@@ -408,26 +479,25 @@ class BrowserActivity : BaseActivity() {
     private fun findMedia() {
         val w = web ?: return
         val js = """
-            (function(){var out=[];function add(u){if(u&&out.indexOf(u)<0)out.push(u)}
-            var els=document.querySelectorAll('video,audio');
-            for(var i=0;i<els.length;i++){add(els[i].currentSrc);add(els[i].src);
-            var s=els[i].querySelectorAll('source');for(var j=0;j<s.length;j++)add(s[j].src)}
+            (function(){$mediaInfoJs
+            var out=[],els=document.querySelectorAll('video,audio');
+            for(var i=0;i<els.length;i++)out.push(pxInfo(els[i]));
             return JSON.stringify(out)})()
         """.trimIndent()
         w.evaluateJavascript(js) { result ->
-            val urls = runCatching {
-                val arr = JSONArray(org.json.JSONTokener(result).nextValue() as String)
-                (0 until arr.length()).map { arr.getString(it) }
-            }.getOrDefault(emptyList())
-            val direct = urls.filter { it.startsWith("http") && !it.substringBefore('?').endsWith(".m3u8", true) && !it.substringBefore('?').endsWith(".mpd", true) }
+            if (isFinishing || isDestroyed) return@evaluateJavascript
+            val all = parseMedia(result).filter { it.url.isNotEmpty() }
+            // El más grande en pantalla primero: los anuncios suelen ser más pequeños.
+            val direct = all.filter { it.direct }.distinctBy { it.url }.sortedByDescending { it.area }
             when {
-                direct.isEmpty() && urls.isEmpty() -> toast("No se encontró ningún video en esta página")
+                all.isEmpty() -> toast("No se encontró ningún video en esta página")
                 direct.isEmpty() -> toast("El video de esta página se emite en streaming y no se puede descargar")
-                direct.size == 1 -> onDownloadRequested(direct[0], null, null, w.settings.userAgentString, w.url)
-                else -> MaterialAlertDialogBuilder(this).setTitle("Elige el video")
-                    .setItems(direct.map { FileNames.guess(it, null, null) }.toTypedArray()) { _, i ->
-                        onDownloadRequested(direct[i], null, null, w.settings.userAgentString, w.url)
-                    }.show()
+                direct.size == 1 -> onDownloadRequested(direct[0].url, null, null, w.settings.userAgentString, w.url)
+                else -> MaterialAlertDialogBuilder(this).setTitle("¿Qué video quieres descargar?")
+                    .setItems(direct.map { it.label() }.toTypedArray()) { _, i ->
+                        onDownloadRequested(direct[i].url, null, null, w.settings.userAgentString, w.url)
+                    }
+                    .setNegativeButton("Cancelar", null).show()
             }
         }
     }

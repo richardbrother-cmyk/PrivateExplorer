@@ -6,7 +6,7 @@ carpeta de la tarjeta SD.
 
 ## Instalar en la tablet
 
-1. Descarga `release/PrivateExplorer-1.1.apk` en la tablet.
+1. Descarga `release/PrivateExplorer-1.2.apk` en la tablet.
 2. Ábrelo y permite "instalar aplicaciones desconocidas" cuando Android lo pida.
 3. Al abrir la app, crea tu contraseña (mínimo 6 caracteres).
 
@@ -25,7 +25,7 @@ con tu contraseña.
 
 - Pestañas, búsqueda, marcadores, video a pantalla completa. No guarda historial.
 - Bloqueo al abrir y al volver de segundo plano; sin capturas de pantalla.
-- Descargas desde enlaces, pulsación larga sobre imágenes/enlaces, o
+- Descargas desde enlaces, pulsación larga sobre imágenes, enlaces o videos, o
   Menú → *Descargar video de esta página* (solo videos con enlace directo, no
   streaming tipo YouTube).
 - Bóveda con visor de fotos, video, audio y PDF; renombrar, mover entre interna
