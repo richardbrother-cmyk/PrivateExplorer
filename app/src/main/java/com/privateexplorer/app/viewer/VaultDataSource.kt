@@ -5,6 +5,7 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSpec
+import com.privateexplorer.app.vault.InterruptSafe
 import com.privateexplorer.app.vault.Vault
 import com.privateexplorer.app.vault.VaultEntry
 import java.io.IOException
@@ -21,11 +22,14 @@ class VaultDataSource(private val vault: Vault, private val entry: VaultEntry) :
     override fun open(dataSpec: DataSpec): Long {
         uri = dataSpec.uri
         transferInitializing(dataSpec)
-        val ch = vault.channel(entry)
-        channel = ch
-        val size = ch.size()
-        if (dataSpec.position > size) throw IOException("Posición fuera del archivo")
-        ch.position(dataSpec.position)
+        val size = InterruptSafe.io {
+            val ch = vault.channel(entry)
+            channel = ch
+            val size = ch.size()
+            if (dataSpec.position > size) throw IOException("Posición fuera del archivo")
+            ch.position(dataSpec.position)
+            size
+        }
         remaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) minOf(dataSpec.length, size - dataSpec.position) else size - dataSpec.position
         transferStarted(dataSpec)
         return remaining
@@ -35,7 +39,7 @@ class VaultDataSource(private val vault: Vault, private val entry: VaultEntry) :
         if (length == 0) return 0
         if (remaining <= 0) return C.RESULT_END_OF_INPUT
         val ch = channel ?: throw IOException("Fuente cerrada")
-        val n = ch.read(ByteBuffer.wrap(buffer, offset, minOf(length.toLong(), remaining).toInt()))
+        val n = InterruptSafe.io { ch.read(ByteBuffer.wrap(buffer, offset, minOf(length.toLong(), remaining).toInt())) }
         if (n < 0) return C.RESULT_END_OF_INPUT
         remaining -= n
         bytesTransferred(n)
@@ -49,7 +53,7 @@ class VaultDataSource(private val vault: Vault, private val entry: VaultEntry) :
         channel = null
         uri = null
         if (ch != null) {
-            try { ch.close() } finally { transferEnded() }
+            try { runCatching { ch.close() } } finally { transferEnded() }
         }
     }
 }

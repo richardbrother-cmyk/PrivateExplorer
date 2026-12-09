@@ -147,6 +147,10 @@ class VaultActivity : BaseActivity() {
             confirm(e.name, "Este tipo de archivo no se puede ver dentro de la app. Puedes exportarlo (descifrado) para abrirlo con otra aplicación.", "Exportar") { askExport(e) }
             return
         }
+        if (cls == MediaViewerActivity::class.java) {
+            // El reproductor recibe los videos y audios en el mismo orden en que se ven aquí.
+            MediaViewerActivity.playlist = adapter.items.filter { it.isVideo == e.isVideo && (it.isVideo || it.isAudio) }
+        }
         startActivity(Intent(this, cls).putExtra("loc", e.location.name).putExtra("id", e.id))
     }
 
