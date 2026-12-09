@@ -61,8 +61,8 @@ object Images {
 
 /** Miniaturas solo en memoria: nada en claro llega al disco. */
 object Thumbnails {
-    private const val SIDE = 320
-    private val cache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+    private const val SIDE = 640
+    private val cache = object : LruCache<String, Bitmap>(48 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
     private val pool = Executors.newFixedThreadPool(2)

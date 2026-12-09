@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_margin="4dp" android:clickable="true" android:focusable="true">
 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
-    <FrameLayout android:layout_width="match_parent" android:layout_height="120dp" android:background="?attr/colorSurfaceVariant">
+    <FrameLayout android:layout_width="match_parent" android:layout_height="160dp" android:background="?attr/colorSurfaceVariant">
         <ImageView android:id="@+id/thumb" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" />
-        <ImageView android:id="@+id/play" android:layout_width="40dp" android:layout_height="40dp" android:layout_gravity="center" android:src="@drawable/ic_play" android:importantForAccessibility="no" />
+        <ImageView android:id="@+id/play" android:layout_width="56dp" android:layout_height="56dp" android:layout_gravity="center" android:src="@drawable/ic_play" android:importantForAccessibility="no" />
     </FrameLayout>
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:paddingStart="8dp">
         <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:paddingTop="6dp" android:paddingBottom="6dp">

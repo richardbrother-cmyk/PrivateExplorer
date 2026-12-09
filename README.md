@@ -6,7 +6,7 @@ carpeta de la tarjeta SD.
 
 ## Instalar en la tablet
 
-1. Descarga `release/PrivateExplorer-1.2.apk` en la tablet.
+1. Descarga `release/PrivateExplorer-1.3.apk` en la tablet.
 2. Ábrelo y permite "instalar aplicaciones desconocidas" cuando Android lo pida.
 3. Al abrir la app, crea tu contraseña (mínimo 6 caracteres).
 

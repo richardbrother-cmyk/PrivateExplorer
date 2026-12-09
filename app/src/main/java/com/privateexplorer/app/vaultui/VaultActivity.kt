@@ -76,8 +76,7 @@ class VaultActivity : BaseActivity() {
                 true
             }
         }
-        val span = (resources.displayMetrics.widthPixels / resources.displayMetrics.density / 150).toInt().coerceAtLeast(2)
-        b.list.layoutManager = GridLayoutManager(this, span)
+        b.list.layoutManager = GridLayoutManager(this, spanCount())
         b.list.adapter = adapter
         b.chips.setOnCheckedStateChangeListener { _, ids ->
             filter = when (ids.firstOrNull()) { R.id.chipInternal -> Location.INTERNAL; R.id.chipSd -> Location.SD; else -> null }
@@ -87,6 +86,15 @@ class VaultActivity : BaseActivity() {
             override fun onQueryTextSubmit(q: String?) = true
             override fun onQueryTextChange(q: String?): Boolean { query = q.orEmpty(); show(); return true }
         })
+    }
+
+    /** Columnas según el ancho: cada miniatura ocupa al menos [CELL_DP] dp. */
+    private fun spanCount(): Int =
+        (resources.displayMetrics.widthPixels / resources.displayMetrics.density / CELL_DP).toInt().coerceAtLeast(2)
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!abortedOnCreate) (b.list.layoutManager as? GridLayoutManager)?.spanCount = spanCount()
     }
 
     override fun onStart() {
@@ -301,6 +309,8 @@ class VaultActivity : BaseActivity() {
             h.b.more.setOnClickListener { actions(e, it) }
         }
     }
+
+    companion object { private const val CELL_DP = 230 }
 
     private class Holder(val b: ItemFileBinding) : RecyclerView.ViewHolder(b.root) { var entry: VaultEntry? = null }
 }
