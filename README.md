@@ -6,7 +6,7 @@ carpeta de la tarjeta SD.
 
 ## Instalar en la tablet
 
-1. Descarga `release/PrivateExplorer-1.4.apk` en la tablet.
+1. Descarga `release/PrivateExplorer-1.5.apk` en la tablet.
 2. Ábrelo y permite "instalar aplicaciones desconocidas" cuando Android lo pida.
 3. Al abrir la app, crea tu contraseña (mínimo 6 caracteres).
 
@@ -33,6 +33,9 @@ con tu contraseña.
 - Reproductor: los videos de la bóveda se reproducen como lista (siguiente/
   anterior); en el menú ⋮ eliges *Reproducción automática*, *Aleatorio* y
   *Repetir* (no / este / todos).
+- Selección múltiple: mantén pulsado un archivo (o Menú ⋮ → *Seleccionar
+  varios*), marca los que quieras y usa *Exportar*, *Eliminar* o, en el menú ⋮,
+  *Seleccionar todo* y *Mover*.
 - *Importar de la galería*: cifra fotos y videos que ya tengas en la tablet y
   ofrece borrar los originales.
 

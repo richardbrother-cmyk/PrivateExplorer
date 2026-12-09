@@ -41,6 +41,14 @@ class VaultActivity : BaseActivity() {
     private var query = ""
     private var sort = 0 // 0 fecha, 1 nombre, 2 tamaño
     private var exporting: VaultEntry? = null
+    private var exportingMany: List<VaultEntry> = emptyList()
+    /** Archivos marcados en el modo de selección múltiple (clave: ubicación + id). */
+    private val selected = LinkedHashSet<String>()
+    private var selecting = false
+    private val backExitsSelection = object : androidx.activity.OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = setSelecting(false)
+    }
+    private val VaultEntry.key get() = "${location.name}:$id"
 
     private val importPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) whenUnlocked { importFiles(uris, fromGallery = false) }
@@ -58,24 +66,20 @@ class VaultActivity : BaseActivity() {
         if (uri != null && e != null) whenUnlocked { export(e, uri) }
     }
 
+    private val exportFolderPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        val list = exportingMany
+        exportingMany = emptyList()
+        if (tree != null && list.isNotEmpty()) whenUnlocked { exportMany(list, tree) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (abortedOnCreate) return
         b = ActivityVaultBinding.inflate(layoutInflater)
         setContentView(b.root)
-        b.toolbar.setNavigationOnClickListener { finish() }
-        b.toolbar.menu.apply {
-            add("Importar de la galería").apply {
-                setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS or android.view.MenuItem.SHOW_AS_ACTION_WITH_TEXT)
-                setOnMenuItemClickListener { VaultManager.expectPicker(); galleryPicker.launch(arrayOf("image/*", "video/*")); true }
-            }
-            add("Importar otros archivos").setOnMenuItemClickListener { VaultManager.expectPicker(); importPicker.launch(arrayOf("*/*")); true }
-            add("Ordenar").setOnMenuItemClickListener {
-                MaterialAlertDialogBuilder(this@VaultActivity).setTitle("Ordenar por")
-                    .setSingleChoiceItems(arrayOf("Más recientes", "Nombre", "Tamaño"), sort) { d, i -> sort = i; d.dismiss(); show() }.show()
-                true
-            }
-        }
+        b.toolbar.setNavigationOnClickListener { if (selecting) setSelecting(false) else finish() }
+        onBackPressedDispatcher.addCallback(this, backExitsSelection)
+        buildMenu()
         b.list.layoutManager = GridLayoutManager(this, spanCount())
         b.list.adapter = adapter
         b.chips.setOnCheckedStateChangeListener { _, ids ->
@@ -86,6 +90,60 @@ class VaultActivity : BaseActivity() {
             override fun onQueryTextSubmit(q: String?) = true
             override fun onQueryTextChange(q: String?): Boolean { query = q.orEmpty(); show(); return true }
         })
+    }
+
+    private fun buildMenu() {
+        val always = android.view.MenuItem.SHOW_AS_ACTION_ALWAYS or android.view.MenuItem.SHOW_AS_ACTION_WITH_TEXT
+        b.toolbar.menu.apply {
+            clear()
+            if (selecting) {
+                add("Exportar").apply { setShowAsAction(always); setOnMenuItemClickListener { askExportMany(chosen()); true } }
+                add("Eliminar").apply { setShowAsAction(always); setOnMenuItemClickListener { askDeleteMany(chosen()); true } }
+                add("Seleccionar todo").setOnMenuItemClickListener {
+                    adapter.items.forEach { selected += it.key }; adapter.notifyDataSetChanged(); showSelection(); true
+                }
+                if (VaultManager.vault(Location.INTERNAL) != null && VaultManager.vault(Location.SD) != null) {
+                    add("Mover a la tarjeta SD").setOnMenuItemClickListener { moveMany(chosen(), Location.SD); true }
+                    add("Mover a la memoria interna").setOnMenuItemClickListener { moveMany(chosen(), Location.INTERNAL); true }
+                }
+                return
+            }
+            add("Importar de la galería").apply {
+                setShowAsAction(always)
+                setOnMenuItemClickListener { VaultManager.expectPicker(); galleryPicker.launch(arrayOf("image/*", "video/*")); true }
+            }
+            add("Seleccionar varios").setOnMenuItemClickListener { setSelecting(true); true }
+            add("Importar otros archivos").setOnMenuItemClickListener { VaultManager.expectPicker(); importPicker.launch(arrayOf("*/*")); true }
+            add("Ordenar").setOnMenuItemClickListener {
+                MaterialAlertDialogBuilder(this@VaultActivity).setTitle("Ordenar por")
+                    .setSingleChoiceItems(arrayOf("Más recientes", "Nombre", "Tamaño"), sort) { d, i -> sort = i; d.dismiss(); show() }.show()
+                true
+            }
+        }
+    }
+
+    private fun setSelecting(on: Boolean) {
+        selecting = on
+        if (!on) selected.clear()
+        backExitsSelection.isEnabled = on
+        buildMenu()
+        adapter.notifyDataSetChanged()
+        show()
+    }
+
+    private fun toggle(e: VaultEntry) {
+        if (!selected.remove(e.key)) selected += e.key
+        adapter.notifyItemChanged(adapter.items.indexOf(e))
+        showSelection()
+    }
+
+    /** Los archivos marcados que siguen existiendo, en el orden en que se ven. */
+    private fun chosen(): List<VaultEntry> = all.filter { it.key in selected }
+
+    private fun showSelection() {
+        val list = chosen()
+        b.toolbar.title = if (list.isEmpty()) "Toca para seleccionar" else "${list.size} seleccionado(s)"
+        b.toolbar.subtitle = FileNames.humanSize(list.sumOf { it.size.coerceAtLeast(0) })
     }
 
     /** Columnas según el ancho: cada miniatura ocupa al menos [CELL_DP] dp. */
@@ -133,6 +191,8 @@ class VaultActivity : BaseActivity() {
         adapter.notifyDataSetChanged()
         b.empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
         b.empty.text = if (all.isEmpty()) "La bóveda está vacía.\nLo que descargues desde el navegador aparecerá aquí." else "Ningún archivo coincide."
+        if (selecting) { selected.retainAll(all.map { it.key }.toSet()); showSelection(); return }
+        b.toolbar.title = "Bóveda"
         b.toolbar.subtitle = "${list.size} archivos · ${FileNames.humanSize(list.sumOf { it.size.coerceAtLeast(0) })}"
     }
 
@@ -234,6 +294,75 @@ class VaultActivity : BaseActivity() {
         }
     }
 
+    private fun askDeleteMany(list: List<VaultEntry>) {
+        if (list.isEmpty()) { toast("No hay archivos seleccionados"); return }
+        confirm("Eliminar", "¿Eliminar ${list.size} archivo(s) definitivamente?", "Eliminar") {
+            batch("Eliminando", list, "eliminaron") { e ->
+                (VaultManager.vault(e.location) ?: throw IOException("Bóveda no disponible")).delete(e)
+                Thumbnails.forget(e)
+            }
+        }
+    }
+
+    private fun moveMany(list: List<VaultEntry>, to: Location) {
+        val movable = list.filter { it.location != to }
+        if (movable.isEmpty()) { toast(if (list.isEmpty()) "No hay archivos seleccionados" else "Los archivos seleccionados ya están ahí"); return }
+        batch("Moviendo", movable, "movieron") { e ->
+            val src = VaultManager.vault(e.location) ?: throw IOException("Bóveda de origen no disponible")
+            val dst = VaultManager.vault(to) ?: throw IOException("Bóveda de destino no disponible")
+            val free = dst.storage.freeSpace()
+            if (free in 0 until e.size) throw IOException("No hay espacio suficiente en el destino")
+            dst.copyFrom(src, e)
+            src.delete(e)
+            Thumbnails.forget(e)
+        }
+    }
+
+    private fun askExportMany(list: List<VaultEntry>) {
+        if (list.isEmpty()) { toast("No hay archivos seleccionados"); return }
+        confirm("Exportar ${list.size} archivo(s)", "Se guardarán SIN cifrar en la carpeta que elijas y cualquiera con acceso a la tablet podrá verlos. Las copias de la bóveda se conservan.", "Elegir carpeta") {
+            exportingMany = list
+            VaultManager.expectPicker()
+            exportFolderPicker.launch(null)
+        }
+    }
+
+    private fun exportMany(list: List<VaultEntry>, tree: Uri) {
+        val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, android.provider.DocumentsContract.getTreeDocumentId(tree))
+        batch("Exportando", list, "exportaron") { e ->
+            val v = VaultManager.vault(e.location) ?: throw IOException("Bóveda no disponible")
+            val doc = android.provider.DocumentsContract.createDocument(contentResolver, parent, e.mime.ifBlank { "application/octet-stream" }, e.name)
+                ?: throw IOException("No se pudo crear el archivo en la carpeta")
+            try {
+                (contentResolver.openOutputStream(doc) ?: throw IOException("No se pudo escribir en el destino")).use { out ->
+                    v.open(e).use { it.copyTo(out, 128 * 1024) }
+                }
+            } catch (ex: Exception) {
+                runCatching { android.provider.DocumentsContract.deleteDocument(contentResolver, doc) }
+                throw ex
+            }
+        }
+    }
+
+    /** Aplica [step] a cada archivo; un fallo no detiene el resto y al final se informa cuántos salieron bien. */
+    private fun batch(verb: String, list: List<VaultEntry>, done: String, step: (VaultEntry) -> Unit) {
+        val dlg = progress("$verb 1 de ${list.size}…")
+        io({
+            var ok = 0
+            var lastError: Exception? = null
+            list.forEachIndexed { i, e ->
+                runOnUiThread { dlg.setMessage("$verb ${i + 1} de ${list.size}…") }
+                try { step(e); ok++ } catch (ex: Exception) { lastError = ex }
+            }
+            ok to lastError
+        }, onError = { ex -> dlg.dismiss(); toast("Error: ${ex.message}"); setSelecting(false); reload() }) { (ok, err) ->
+            dlg.dismiss()
+            toast(if (err == null) "Se $done $ok archivo(s)" else "Se $done $ok de ${list.size}. Error: ${err.message}")
+            setSelecting(false)
+            reload()
+        }
+    }
+
     private fun importFiles(uris: List<Uri>, fromGallery: Boolean) {
         val dlg = progress("Importando y cifrando…")
         io({
@@ -308,8 +437,14 @@ class VaultActivity : BaseActivity() {
                     }
                 }
             }
-            h.b.root.setOnClickListener { open(e) }
-            h.b.root.setOnLongClickListener { actions(e, it); true }
+            h.b.root.isCheckable = true
+            h.b.root.isChecked = selecting && e.key in selected
+            h.b.more.visibility = if (selecting) View.INVISIBLE else View.VISIBLE
+            h.b.root.setOnClickListener { if (selecting) toggle(e) else open(e) }
+            h.b.root.setOnLongClickListener {
+                if (!selecting) { selected += e.key; setSelecting(true) } else toggle(e)
+                true
+            }
             h.b.more.setOnClickListener { actions(e, it) }
         }
     }
