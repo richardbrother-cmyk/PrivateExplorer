@@ -133,4 +133,34 @@ class VaultTest {
         assertEquals(0, e.size)
         assertEquals(0, vault.open(e).use { it.readBytes() }.size)
     }
+
+    @Test fun folderIsStoredEncryptedAndSurvivesRenameAndCopy() {
+        val e = add(vault, "a.mp4", "abc".toByteArray())
+        assertEquals("", e.folder)
+        val moved = vault.setFolder(e, "carpeta-delatora")
+        assertEquals("carpeta-delatora", vault.entries().single().folder)
+        for (f in dir.listFiles()!!) assertFalse(String(f.readBytes(), Charsets.ISO_8859_1).contains("delatora"))
+        assertEquals("carpeta-delatora", vault.rename(moved, "b.mp4").folder)
+        val other = Vault(Location.SD, FileVaultStorage(tmp.newFolder("sd2")), VaultHeader.newMasterKey())
+        assertEquals("carpeta-delatora", other.copyFrom(vault, vault.entries().single()).folder)
+        assertEquals("", vault.setFolder(vault.entries().single(), "").folder)
+    }
+
+    @Test fun newFileCanBeCreatedInsideFolder() {
+        val p = vault.newFile("a.jpg", null, null)
+        p.folder = "Viajes"
+        p.stream.write(1)
+        assertEquals("Viajes", p.commit().folder)
+        assertEquals("Viajes", vault.entries().single().folder)
+    }
+
+    @Test fun folderListIsSavedEncryptedAndIgnoredAsOrphan() {
+        assertTrue(vault.folders().isEmpty())
+        vault.saveFolders(setOf("nombre-delator", "Otra"))
+        assertEquals(setOf("nombre-delator", "Otra"), vault.folders())
+        for (f in dir.listFiles()!!) assertFalse(String(f.readBytes(), Charsets.ISO_8859_1).contains("delator"))
+        vault.cleanOrphans()
+        assertEquals(setOf("nombre-delator", "Otra"), vault.folders())
+        assertTrue(vault.entries().isEmpty())
+    }
 }

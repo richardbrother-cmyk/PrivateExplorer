@@ -12,6 +12,8 @@ data class VaultEntry(
     val date: Long,
     val sourceUrl: String?,
     val location: Location,
+    /** Carpeta dentro de la bóveda; vacío = sin carpeta. Va dentro de los metadatos cifrados. */
+    val folder: String = "",
 ) {
     val isImage get() = mime.startsWith("image/") && mime != "image/svg+xml"
     val isVideo get() = mime.startsWith("video/")
@@ -21,6 +23,7 @@ data class VaultEntry(
     fun toJson(): String = JSONObject().apply {
         put("name", name); put("mime", mime); put("size", size); put("date", date)
         if (sourceUrl != null) put("url", sourceUrl)
+        if (folder.isNotEmpty()) put("folder", folder)
     }.toString()
 
     companion object {
@@ -34,6 +37,7 @@ data class VaultEntry(
                 date = o.optLong("date", 0),
                 sourceUrl = if (o.has("url")) o.getString("url") else null,
                 location = location,
+                folder = o.optString("folder", ""),
             )
         }
     }

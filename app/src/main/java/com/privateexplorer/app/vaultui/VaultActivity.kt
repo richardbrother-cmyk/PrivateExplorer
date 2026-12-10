@@ -45,9 +45,14 @@ class VaultActivity : BaseActivity() {
     /** Archivos marcados en el modo de selección múltiple (clave: ubicación + id). */
     private val selected = LinkedHashSet<String>()
     private var selecting = false
+    /** Carpeta abierta; vacío = pantalla principal de la bóveda. */
+    private var currentFolder = ""
+    /** Carpetas creadas a mano (se guardan cifradas en la bóveda interna). */
+    private var folderNames: Set<String> = emptySet()
     private val backExitsSelection = object : androidx.activity.OnBackPressedCallback(false) {
-        override fun handleOnBackPressed() = setSelecting(false)
+        override fun handleOnBackPressed() = goBack()
     }
+    private class FolderRow(val name: String, val count: Int, val size: Long)
     private val VaultEntry.key get() = "${location.name}:$id"
 
     private val importPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -77,7 +82,7 @@ class VaultActivity : BaseActivity() {
         if (abortedOnCreate) return
         b = ActivityVaultBinding.inflate(layoutInflater)
         setContentView(b.root)
-        b.toolbar.setNavigationOnClickListener { if (selecting) setSelecting(false) else finish() }
+        b.toolbar.setNavigationOnClickListener { if (selecting || currentFolder.isNotEmpty()) goBack() else finish() }
         onBackPressedDispatcher.addCallback(this, backExitsSelection)
         buildMenu()
         b.list.layoutManager = GridLayoutManager(this, spanCount())
@@ -97,6 +102,7 @@ class VaultActivity : BaseActivity() {
         b.toolbar.menu.apply {
             clear()
             if (selecting) {
+                add("Mover a carpeta").apply { setShowAsAction(always); setOnMenuItemClickListener { pickFolder(chosen()); true } }
                 add("Exportar").apply { setShowAsAction(always); setOnMenuItemClickListener { askExportMany(chosen()); true } }
                 add("Eliminar").apply { setShowAsAction(always); setOnMenuItemClickListener { askDeleteMany(chosen()); true } }
                 add("Seleccionar todo").setOnMenuItemClickListener {
@@ -113,6 +119,12 @@ class VaultActivity : BaseActivity() {
                 setOnMenuItemClickListener { VaultManager.expectPicker(); galleryPicker.launch(arrayOf("image/*", "video/*")); true }
             }
             add("Seleccionar varios").setOnMenuItemClickListener { setSelecting(true); true }
+            if (currentFolder.isEmpty()) {
+                add("Nueva carpeta").setOnMenuItemClickListener { newFolder(); true }
+            } else {
+                add("Renombrar carpeta").setOnMenuItemClickListener { renameFolder(currentFolder); true }
+                add("Eliminar carpeta").setOnMenuItemClickListener { deleteFolder(currentFolder); true }
+            }
             add("Importar otros archivos").setOnMenuItemClickListener { VaultManager.expectPicker(); importPicker.launch(arrayOf("*/*")); true }
             add("Ordenar").setOnMenuItemClickListener {
                 MaterialAlertDialogBuilder(this@VaultActivity).setTitle("Ordenar por")
@@ -125,15 +137,121 @@ class VaultActivity : BaseActivity() {
     private fun setSelecting(on: Boolean) {
         selecting = on
         if (!on) selected.clear()
-        backExitsSelection.isEnabled = on
+        syncBack()
         buildMenu()
         adapter.notifyDataSetChanged()
         show()
     }
 
+    private fun syncBack() { backExitsSelection.isEnabled = selecting || currentFolder.isNotEmpty() }
+
+    private fun goBack() {
+        if (selecting) setSelecting(false) else openFolder("")
+    }
+
+    private fun openFolder(name: String) {
+        currentFolder = name
+        syncBack()
+        buildMenu()
+        b.list.scrollToPosition(0)
+        show()
+    }
+
+    private fun allFolders(): List<String> =
+        (folderNames + all.map { it.folder }.filter { it.isNotEmpty() }).distinct().sortedBy { it.lowercase() }
+
+    private fun cleanFolderName(raw: String) = raw.trim().replace(Regex("\\s+"), " ").take(60)
+
+    private fun saveFolderNames(names: Set<String>): Set<String> {
+        (VaultManager.vault(Location.INTERNAL) ?: throw IOException("Bóveda no disponible")).saveFolders(names)
+        return names
+    }
+
+    /** Crea una carpeta; con [then] se usa enseguida (p. ej. para mover archivos a ella). */
+    private fun newFolder(then: ((String) -> Unit)? = null) {
+        textDialog("Nueva carpeta", hint = "Nombre de la carpeta", ok = "Crear") { raw ->
+            val name = cleanFolderName(raw)
+            if (name.isEmpty()) return@textDialog
+            val existing = allFolders().firstOrNull { it.equals(name, ignoreCase = true) }
+            if (existing != null) {
+                if (then != null) then(existing) else toast("Ya existe una carpeta con ese nombre")
+                return@textDialog
+            }
+            io({ saveFolderNames(folderNames + name) }) { folderNames = it; if (then != null) then(name) else show() }
+        }
+    }
+
+    private fun renameFolder(old: String) {
+        textDialog("Renombrar carpeta", initial = old) { raw ->
+            val name = cleanFolderName(raw)
+            if (name.isEmpty() || name == old) return@textDialog
+            if (allFolders().any { it != old && it.equals(name, ignoreCase = true) }) { toast("Ya existe una carpeta con ese nombre"); return@textDialog }
+            val inside = all.filter { it.folder == old }
+            val dlg = progress("Renombrando…")
+            io({
+                saveFolderNames(folderNames - old + name)
+                for (e in inside) (VaultManager.vault(e.location) ?: throw IOException("Bóveda no disponible")).setFolder(e, name)
+            }, onError = { ex -> dlg.dismiss(); toast("No se pudo renombrar: ${ex.message}"); reload() }) {
+                dlg.dismiss()
+                if (currentFolder == old) currentFolder = name
+                reload()
+            }
+        }
+    }
+
+    private fun deleteFolder(name: String) {
+        val inside = all.filter { it.folder == name }
+        val msg = if (inside.isEmpty()) "¿Eliminar la carpeta «$name»?"
+        else "¿Eliminar la carpeta «$name»? Sus ${inside.size} archivo(s) NO se borran: vuelven a la pantalla principal de la bóveda."
+        confirm("Eliminar carpeta", msg, "Eliminar carpeta") {
+            val dlg = progress("Eliminando carpeta…")
+            io({
+                for (e in inside) (VaultManager.vault(e.location) ?: throw IOException("Bóveda no disponible")).setFolder(e, "")
+                saveFolderNames(folderNames - name)
+            }, onError = { ex -> dlg.dismiss(); toast("No se pudo eliminar la carpeta: ${ex.message}"); reload() }) {
+                dlg.dismiss()
+                if (currentFolder == name) { currentFolder = ""; syncBack(); buildMenu() }
+                reload()
+            }
+        }
+    }
+
+    private fun folderActions(name: String, anchor: View) {
+        val m = PopupMenu(this, anchor)
+        m.menu.add(0, 0, 0, "Abrir"); m.menu.add(0, 1, 1, "Renombrar carpeta"); m.menu.add(0, 2, 2, "Eliminar carpeta")
+        m.setOnMenuItemClickListener {
+            when (it.itemId) { 0 -> openFolder(name); 1 -> renameFolder(name); else -> deleteFolder(name) }
+            true
+        }
+        m.show()
+    }
+
+    /** Pregunta a qué carpeta llevar [list] (o sacarlos de la carpeta). */
+    private fun pickFolder(list: List<VaultEntry>) {
+        if (list.isEmpty()) { toast("No hay archivos seleccionados"); return }
+        val folders = allFolders()
+        val options = listOf("Bóveda (sin carpeta)") + folders + "Nueva carpeta…"
+        MaterialAlertDialogBuilder(this).setTitle("Mover ${list.size} archivo(s) a")
+            .setItems(options.toTypedArray()) { _, i ->
+                when (i) {
+                    0 -> moveToFolder(list, "")
+                    options.lastIndex -> newFolder { moveToFolder(list, it) }
+                    else -> moveToFolder(list, folders[i - 1])
+                }
+            }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun moveToFolder(list: List<VaultEntry>, folder: String) {
+        val todo = list.filter { it.folder != folder }
+        if (todo.isEmpty()) { toast("Los archivos ya están ahí"); setSelecting(false); return }
+        batch("Moviendo", todo, "movieron") { e ->
+            (VaultManager.vault(e.location) ?: throw IOException("Bóveda no disponible")).setFolder(e, folder)
+        }
+    }
+
     private fun toggle(e: VaultEntry) {
         if (!selected.remove(e.key)) selected += e.key
-        adapter.notifyItemChanged(adapter.items.indexOf(e))
+        adapter.notifyItemChanged(adapter.folders.size + adapter.items.indexOf(e))
         showSelection()
     }
 
@@ -166,9 +284,10 @@ class VaultActivity : BaseActivity() {
             val list = ArrayList<VaultEntry>()
             VaultManager.vault(Location.INTERNAL)?.let { list += it.entries() }
             VaultManager.vault(Location.SD)?.let { v -> runCatching { list += v.entries() } }
-            list
-        }) { list ->
+            list to (VaultManager.vault(Location.INTERNAL)?.folders() ?: emptySet())
+        }) { (list, names) ->
             all = list
+            folderNames = names
             b.notice.visibility = View.VISIBLE
             when (VaultManager.sdState) {
                 SdState.UNAVAILABLE -> b.notice.text = "La tarjeta SD no está disponible. Solo se muestran los archivos de la memoria interna."
@@ -181,7 +300,14 @@ class VaultActivity : BaseActivity() {
     }
 
     private fun show() {
-        var list = all.filter { (filter == null || it.location == filter) && it.name.contains(query, ignoreCase = true) }
+        if (currentFolder.isNotEmpty() && currentFolder !in allFolders()) { currentFolder = ""; syncBack(); buildMenu() }
+        val inLocation = all.filter { filter == null || it.location == filter }
+        // En la pantalla principal, buscar encuentra archivos de cualquier carpeta.
+        val searchingAll = currentFolder.isEmpty() && query.isNotEmpty()
+        var list = inLocation.filter { it.name.contains(query, ignoreCase = true) && (searchingAll || it.folder == currentFolder) }
+        adapter.folders = if (currentFolder.isNotEmpty()) emptyList() else allFolders()
+            .filter { it.contains(query, ignoreCase = true) }
+            .map { name -> inLocation.filter { it.folder == name }.let { FolderRow(name, it.size, it.sumOf { e -> e.size.coerceAtLeast(0) }) } }
         list = when (sort) {
             1 -> list.sortedBy { it.name.lowercase() }
             2 -> list.sortedByDescending { it.size }
@@ -189,10 +315,14 @@ class VaultActivity : BaseActivity() {
         }
         adapter.items = list
         adapter.notifyDataSetChanged()
-        b.empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
-        b.empty.text = if (all.isEmpty()) "La bóveda está vacía.\nLo que descargues desde el navegador aparecerá aquí." else "Ningún archivo coincide."
+        b.empty.visibility = if (list.isEmpty() && adapter.folders.isEmpty()) View.VISIBLE else View.GONE
+        b.empty.text = when {
+            all.isEmpty() -> "La bóveda está vacía.\nLo que descargues desde el navegador aparecerá aquí."
+            currentFolder.isNotEmpty() && query.isEmpty() -> "Esta carpeta está vacía.\nEn la bóveda, selecciona archivos y usa «Mover a carpeta»."
+            else -> "Ningún archivo coincide."
+        }
         if (selecting) { selected.retainAll(all.map { it.key }.toSet()); showSelection(); return }
-        b.toolbar.title = "Bóveda"
+        b.toolbar.title = currentFolder.ifEmpty { "Bóveda" }
         b.toolbar.subtitle = "${list.size} archivos · ${FileNames.humanSize(list.sumOf { it.size.coerceAtLeast(0) })}"
     }
 
@@ -222,6 +352,7 @@ class VaultActivity : BaseActivity() {
         items += "Renombrar" to { rename(e) }
         if (VaultManager.vault(other) != null)
             items += (if (other == Location.SD) "Mover a la tarjeta SD" else "Mover a la memoria interna") to { move(e, other) }
+        items += "Mover a carpeta…" to { pickFolder(listOf(e)) }
         items += "Exportar (descifrar)" to { askExport(e) }
         items += "Detalles" to { details(e) }
         items += "Eliminar" to {
@@ -365,6 +496,7 @@ class VaultActivity : BaseActivity() {
 
     private fun importFiles(uris: List<Uri>, fromGallery: Boolean) {
         val dlg = progress("Importando y cifrando…")
+        val folder = currentFolder
         io({
             val v = VaultManager.downloadTarget()
             val imported = ArrayList<Uri>()
@@ -377,6 +509,7 @@ class VaultActivity : BaseActivity() {
                     }
                 }
                 val p = v.newFile(name ?: "importado", contentResolver.getType(uri), null)
+                p.folder = folder
                 try {
                     (contentResolver.openInputStream(uri) ?: throw IOException("No se pudo leer el archivo")).use { it.copyTo(p.stream, 128 * 1024) }
                     p.commit()
@@ -416,14 +549,35 @@ class VaultActivity : BaseActivity() {
     }
 
     private inner class Adapter : RecyclerView.Adapter<Holder>() {
+        var folders: List<FolderRow> = emptyList()
         var items: List<VaultEntry> = emptyList()
-        override fun getItemCount() = items.size
+        override fun getItemCount() = folders.size + items.size
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = Holder(ItemFileBinding.inflate(layoutInflater, parent, false))
         override fun onBindViewHolder(h: Holder, position: Int) {
-            val e = items[position]
+            if (position < folders.size) {
+                val f = folders[position]
+                h.entry = null
+                h.b.name.text = f.name
+                h.b.info.text = "${f.count} archivo(s) · ${FileNames.humanSize(f.size)}"
+                h.b.play.visibility = View.GONE
+                h.b.thumb.scaleType = android.widget.ImageView.ScaleType.CENTER
+                h.b.thumb.setImageResource(R.drawable.ic_folder)
+                h.b.root.isChecked = false
+                h.b.root.alpha = if (selecting) 0.4f else 1f
+                h.b.more.visibility = if (selecting) View.INVISIBLE else View.VISIBLE
+                h.b.more.contentDescription = "Acciones de carpeta"
+                h.b.root.setOnClickListener { if (!selecting) openFolder(f.name) }
+                h.b.root.setOnLongClickListener { if (!selecting) folderActions(f.name, it); true }
+                h.b.more.setOnClickListener { folderActions(f.name, it) }
+                return
+            }
+            val e = items[position - folders.size]
             h.entry = e
+            h.b.root.alpha = 1f
+            h.b.more.contentDescription = "Más acciones"
             h.b.name.text = e.name
-            h.b.info.text = FileNames.humanSize(e.size) + if (e.location == Location.SD) " · SD" else ""
+            h.b.info.text = FileNames.humanSize(e.size) + (if (e.location == Location.SD) " · SD" else "") +
+                (if (e.folder.isNotEmpty() && currentFolder.isEmpty()) " · ${e.folder}" else "")
             h.b.play.visibility = if (e.isVideo) View.VISIBLE else View.GONE
             val cached = Thumbnails.cached(e)
             if (cached != null) {

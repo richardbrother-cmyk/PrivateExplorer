@@ -75,6 +75,8 @@ class Vault(val location: Location, val storage: VaultStorage, masterKey: ByteAr
         private val sourceUrl: String?,
         enc: OutputStream,
     ) {
+        /** Carpeta en la que quedará el archivo al confirmar. */
+        var folder: String = ""
         var bytesWritten = 0L
             private set
         private var done = false
@@ -90,7 +92,7 @@ class Vault(val location: Location, val storage: VaultStorage, masterKey: ByteAr
                 stream.close()
                 val finalName = FileNames.sanitize(name)
                 val entry = VaultEntry(id, finalName, FileNames.mimeFor(finalName, mime), bytesWritten,
-                    System.currentTimeMillis(), sourceUrl, location)
+                    System.currentTimeMillis(), sourceUrl, location, folder)
                 writeMeta(entry)
                 done = true
                 pending.remove(id)
@@ -138,6 +140,31 @@ class Vault(val location: Location, val storage: VaultStorage, masterKey: ByteAr
         return updated
     }
 
+    /** Cambia la carpeta de un archivo (vacío = sin carpeta). Solo reescribe los metadatos. */
+    fun setFolder(e: VaultEntry, folder: String): VaultEntry {
+        val updated = e.copy(folder = folder)
+        writeMeta(updated)
+        return updated
+    }
+
+    /** Carpetas creadas a mano, para que una carpeta vacía no desaparezca. */
+    fun folders(): Set<String> {
+        if (!storage.exists(FOLDERS_FILE)) return emptySet()
+        return try {
+            val sealed = storage.openInput(FOLDERS_FILE).use { it.readBytes() }
+            val arr = org.json.JSONArray(String(crypto.openBlob(sealed, FOLDERS_AAD), Charsets.UTF_8))
+            (0 until arr.length()).mapTo(LinkedHashSet()) { arr.getString(it) }
+        } catch (e: Exception) {
+            emptySet()
+        }
+    }
+
+    fun saveFolders(folders: Set<String>) {
+        val json = org.json.JSONArray(folders.toList()).toString()
+        val sealed = crypto.sealBlob(json.toByteArray(Charsets.UTF_8), FOLDERS_AAD)
+        storage.openOutput(FOLDERS_FILE).use { it.write(sealed) }
+    }
+
     fun delete(e: VaultEntry) {
         // Primero los metadatos: si algo falla a medias, queda un huérfano que se limpia solo.
         storage.delete(e.id + META_EXT)
@@ -147,6 +174,7 @@ class Vault(val location: Location, val storage: VaultStorage, masterKey: ByteAr
     /** Copia un archivo de otra bóveda a esta (recifrando) y devuelve la nueva entrada. */
     fun copyFrom(source: Vault, e: VaultEntry, onProgress: ((Long) -> Unit)? = null): VaultEntry {
         val p = newFile(e.name, e.mime, e.sourceUrl)
+        p.folder = e.folder
         try {
             source.open(e).use { input ->
                 val buf = ByteArray(128 * 1024)
@@ -180,6 +208,8 @@ class Vault(val location: Location, val storage: VaultStorage, masterKey: ByteAr
     companion object {
         const val DATA_EXT = ".pxe"
         const val META_EXT = ".pxm"
+        const val FOLDERS_FILE = "folders.pxf"
+        private val FOLDERS_AAD = "folders".toByteArray(Charsets.UTF_8)
         /** Archivos en escritura en este proceso; [cleanOrphans] no los toca. */
         private val pending: MutableSet<String> = Collections.synchronizedSet(HashSet())
     }

@@ -6,7 +6,7 @@ carpeta de la tarjeta SD.
 
 ## Instalar en la tablet
 
-1. Descarga `release/PrivateExplorer-1.5.apk` en la tablet.
+1. Descarga `release/PrivateExplorer-1.6.apk` en la tablet.
 2. Ábrelo y permite "instalar aplicaciones desconocidas" cuando Android lo pida.
 3. Al abrir la app, crea tu contraseña (mínimo 6 caracteres).
 
@@ -36,6 +36,9 @@ con tu contraseña.
 - Selección múltiple: mantén pulsado un archivo (o Menú ⋮ → *Seleccionar
   varios*), marca los que quieras y usa *Exportar*, *Eliminar* o, en el menú ⋮,
   *Seleccionar todo* y *Mover*.
+- Carpetas: Menú ⋮ → *Nueva carpeta*; para llenarla, selecciona archivos y
+  pulsa *Mover a carpeta*. El nombre de la carpeta también va cifrado. Eliminar
+  una carpeta no borra sus archivos: vuelven a la pantalla principal.
 - *Importar de la galería*: cifra fotos y videos que ya tengas en la tablet y
   ofrece borrar los originales.
 
